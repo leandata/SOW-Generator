@@ -1,20 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase-server';
 import { requireAuth } from '@/lib/api-auth';
-
-// Secret fields that must never be returned to the client.
-const SECRET_FIELDS = ['client_secret', 'access_token', 'refresh_token'];
-
-function stripSecrets(config: Record<string, unknown> | null) {
-  if (!config) return null;
-  const safe: Record<string, unknown> = { ...config };
-  for (const field of SECRET_FIELDS) {
-    // Replace the secret value with a boolean indicating whether it is set.
-    safe[`has_${field}`] = !!safe[field];
-    delete safe[field];
-  }
-  return safe;
-}
+import { buildDriveConfigWrite, maskDriveConfig } from '@/lib/google-drive-config';
 
 export async function GET() {
   try {
@@ -36,7 +23,7 @@ export async function GET() {
       );
     }
 
-    return NextResponse.json(stripSecrets(data));
+    return NextResponse.json(maskDriveConfig(data));
   } catch (error) {
     console.error('Error fetching Google Drive config:', error);
     return NextResponse.json(
@@ -56,9 +43,16 @@ export async function POST(request: NextRequest) {
 
     const { data: existingConfig } = await supabase
       .from('google_drive_configs')
-      .select('id')
+      .select('*')
       .eq('is_active', true)
-      .single();
+      .maybeSingle();
+
+    let writeData;
+    try {
+      writeData = buildDriveConfigWrite(configData, existingConfig);
+    } catch (e) {
+      return NextResponse.json({ error: e instanceof Error ? e.message : 'Invalid configuration' }, { status: 400 });
+    }
 
     let result;
     if (existingConfig?.id) {
@@ -66,7 +60,7 @@ export async function POST(request: NextRequest) {
       const { data, error } = await supabase
         .from('google_drive_configs')
         .update({
-          ...configData,
+          ...writeData,
           updated_at: new Date().toISOString()
         })
         .eq('id', existingConfig.id)
@@ -80,7 +74,7 @@ export async function POST(request: NextRequest) {
       const { data, error } = await supabase
         .from('google_drive_configs')
         .insert([{
-          ...configData,
+          ...writeData,
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString()
         }])
@@ -91,7 +85,7 @@ export async function POST(request: NextRequest) {
       result = data;
     }
 
-    return NextResponse.json(stripSecrets(result));
+    return NextResponse.json(maskDriveConfig(result));
   } catch (error) {
     console.error('Error saving Google Drive config:', error);
     return NextResponse.json(

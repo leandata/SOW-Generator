@@ -157,7 +157,7 @@ export default function GoogleDriveConfigPage() {
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ ...config, is_active: false }),
+        body: JSON.stringify({ is_active: false }),
       });
 
       if (response.ok) {
